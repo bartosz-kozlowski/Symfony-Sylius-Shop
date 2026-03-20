@@ -1,12 +1,16 @@
 {% set product = hookable_metadata.context.product %}
+{% set defaultVariant = product.variants.first %}
+{# Logika: weź globalny, jak nie ma to z pierwszego wariantu #}
+{% set initialModel = product.model3dPath ?: (defaultVariant ? defaultVariant.model3dPath : null) %}
+
 <style>
     .model3d-zoom-btn {
         display: inline-block;
         z-index: 5;
     }
-
 </style>
-{% if product.images|length > 0 or product.model3dPath is not empty %}
+
+{% if product.images|length > 0 or initialModel is not empty %}
     <script type="module" src="https://unpkg.com/@google/model-viewer/dist/model-viewer.min.js"></script>
 
     <div class="col-12 col-sm-3 mb-3">
@@ -19,10 +23,12 @@
                 </div>
             {% endfor %}
 
-            {% if product.model3dPath is not empty %}
-                <div class="model3d-thumbnail-wrapper position-relative">
+            {% if initialModel is not empty %}
+                <div class="model3d-thumbnail-wrapper position-relative" id="product-3d-container">
                     <model-viewer
-                        src="{{ asset(product.model3dPath) }}"
+                        id="main-product-3d-viewer"
+                        src="{{ asset(initialModel) }}"
+                        data-global-model="{{ product.model3dPath ? asset(product.model3dPath) : '' }}"
                         alt="Model 3D produktu"
                         auto-rotate
                         camera-controls
@@ -46,7 +52,7 @@
     </div>
 {% endif %}
 
-{% if product.model3dPath is not empty %}
+{% if initialModel is not empty %}
     <div class="modal fade" id="model3dModal" tabindex="-1" aria-labelledby="model3dModalLabel" aria-hidden="true">
         <div class="modal-dialog modal-xl modal-dialog-centered">
             <div class="modal-content">
@@ -56,7 +62,8 @@
                 </div>
                 <div class="modal-body text-center">
                     <model-viewer
-                        src="{{ asset(product.model3dPath) ~ '?v=' ~ random(100000) }}"
+                        id="modal-product-3d-viewer"
+                        src="{{ asset(initialModel) ~ '?v=' ~ random(100000) }}"
                         alt="Model 3D produktu"
                         auto-rotate
                         ar
@@ -69,3 +76,57 @@
         </div>
     </div>
 {% endif %}
+
+<script>
+    document.addEventListener('DOMContentLoaded', () => {
+        // Mapa modeli dla wariantów
+        const variantModels = {
+            {% for variant in product.variants %}
+                "{{ variant.code }}": "{{ variant.model3dPath ? asset(variant.model3dPath) : '' }}",
+            {% endfor %}
+        };
+
+        // Mapa wariantów → opcje (do dopasowania po selektach)
+        const variantOptions = {
+            {% for variant in product.variants %}
+                "{{ variant.code }}": [
+                    {% for optionValue in variant.optionValues %}
+                        "{{ optionValue.code }}",
+                    {% endfor %}
+                ],
+            {% endfor %}
+        };
+
+        const mainViewer = document.getElementById('main-product-3d-viewer');
+        const modalViewer = document.getElementById('modal-product-3d-viewer');
+        const globalModel = mainViewer ? mainViewer.dataset.globalModel : '';
+
+        function updateModel() {
+            const allSelects = document.querySelectorAll('[data-option]')
+            if (!allSelects.length) return
+
+            const selectedValues = Array.from(allSelects).map(s => s.value)
+
+            const matchedCode = Object.entries(variantOptions).find(([code, values]) =>
+                selectedValues.every(v => values.includes(v))
+            )?.[0]
+
+            if (!matchedCode) return
+
+            const variantModel = variantModels[matchedCode] || globalModel
+            if (!variantModel) return
+
+            console.log('[3d model] variant:', matchedCode, '| model:', variantModel.split('/').pop())
+
+            if (mainViewer) mainViewer.setAttribute('src', variantModel + '?v=' + Math.random())
+            if (modalViewer) modalViewer.setAttribute('src', variantModel + '?v=' + Math.random())
+        }
+
+        // Delegacja — działa też po re-renderze Live Component który podmienia DOM
+        document.addEventListener('change', (event) => {
+            if (event.target.closest('[data-option]')) {
+                updateModel()
+            }
+        })
+    })
+</script>

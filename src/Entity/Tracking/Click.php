@@ -14,12 +14,6 @@ class Click
     #[ORM\Column(type: 'integer')]
     private ?int $id = null;
 
-    #[ORM\Column(type: 'integer')]
-    private int $x;
-
-    #[ORM\Column(type: 'integer')]
-    private int $y;
-
     #[ORM\Column(type: 'string')]
     private string $path;
 
@@ -32,26 +26,6 @@ class Click
     public function getId(): ?int
     {
         return $this->id;
-    }
-
-    public function getX(): int
-    {
-        return $this->x;
-    }
-
-    public function setX(int $x): void
-    {
-        $this->x = $x;
-    }
-
-    public function getY(): int
-    {
-        return $this->y;
-    }
-
-    public function setY(int $y): void
-    {
-        $this->y = $y;
     }
 
     public function getPath(): string

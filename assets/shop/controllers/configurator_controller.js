@@ -2,16 +2,10 @@ import { Controller } from '@hotwired/stimulus'
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js'
-
-function hexToLinear (hex) {
-  const col = new THREE.Color(hex)
-  col.convertSRGBToLinear()
-  return [col.r, col.g, col.b, 1]
-}
+import { RGBELoader } from 'three/addons/loaders/RGBELoader.js'
 
 export default class extends Controller {
-  static targets = ['viewer', 'list', 'checkout']
+  static targets = ['viewer', 'list', 'checkout', 'variantModal', 'variantForm']
   static cartModelMap = new Map()
 
   connect () {
@@ -19,6 +13,7 @@ export default class extends Controller {
     if (this._connected) return
     this._connected = true
     this.selectedModel = null
+    this.activeProductIdForModal = null
 
     this.cartModelMap = this.constructor.cartModelMap
     this.placedX = this.cartModelMap.size ? -3 + 2 * this.cartModelMap.size : -3
@@ -45,6 +40,7 @@ export default class extends Controller {
       new bootstrap.Tooltip(el)
     )
   }
+
   highlightModel(model) {
     if (this.outlineMesh) {
       this.cartScene.remove(this.outlineMesh)
@@ -56,7 +52,6 @@ export default class extends Controller {
     }
 
     const outline = model.clone(true)
-
     outline.traverse(obj => {
       if (obj.isMesh) {
         obj.material = new THREE.MeshBasicMaterial({
@@ -67,12 +62,10 @@ export default class extends Controller {
         })
       }
     })
-
     outline.scale.multiplyScalar(1.05)
     this.cartScene.add(outline)
     this.outlineMesh = outline
   }
-
 
   initViewer (container) {
     const scene = new THREE.Scene()
@@ -133,7 +126,8 @@ export default class extends Controller {
           this.outlineMesh = null
         }
         return
-      }      let obj = hits[0].object
+      }
+      let obj = hits[0].object
       while (obj && !obj.userData.productId) obj = obj.parent
       if (obj?.userData.productId) {
         const entry = this.cartModelMap.get(obj.userData.productId)
@@ -144,8 +138,9 @@ export default class extends Controller {
   }
 
   openVariantModal (productId) {
-    const modalEl = document.getElementById('variantSelectModal')
-    const modal = new bootstrap.Modal(modalEl)
+    if (!this.hasVariantModalTarget || !this.hasVariantFormTarget) return
+    this.activeProductIdForModal = productId
+    const modal = bootstrap.Modal.getOrCreateInstance(this.variantModalTarget)
     let variantsRaw = null
     const productLink = this.element.querySelector(`a[data-product-id="${productId}"]`)
     if (productLink) variantsRaw = productLink.dataset.variants
@@ -155,86 +150,87 @@ export default class extends Controller {
     }
     if (!variantsRaw) return
     const variants = JSON.parse(variantsRaw)
-    const form = document.getElementById('variantForm')
-    const confirmBtn = document.getElementById('confirmVariantBtn')
+    console.log('[variants raw]', variants.map(v => ({
+        code: v.code,
+        model: v.model?.split('/').pop() ?? 'brak',
+        options: v.options
+    })))
+    const entry = this.cartModelMap.get(productId)
+    const defaultVariant = variants.find(v => v.code === entry?.variantCode) || variants[0]
     if (!Array.isArray(variants) || variants.length <= 1) {
-      form.innerHTML = '<p class="text-center mb-0">Brak innych wariantów</p>'
-      confirmBtn.classList.add('d-none')
+      this.variantFormTarget.innerHTML = '<p class="text-center mb-0">Brak innych wariantów</p>'
       modal.show()
       return
     }
-    confirmBtn.classList.remove('d-none')
-    const entry = this.cartModelMap.get(productId)
-    const defaultVariant = variants.find(v => v.code === entry?.variantCode) || variants[0]
-    form.innerHTML = variants.map(variant => {
-      const opts = variant.options.map(o => `<strong>${o.name}</strong>: ${o.value}`).join(', ')
-      const color = variant.color
-        ? `<span class="ms-2"><strong>Kolor:</strong></span><span title="${variant.color}" style="display:inline-block;width:16px;height:16px;background:${variant.color};border:1px solid #ccc;margin-left:4px;vertical-align:middle;"></span>`
-        : ''
-      return `<div class="form-check mb-2">
-        <input class="form-check-input" type="radio" name="variant" id="variant-${variant.id}" value="${variant.code}" data-color="${variant.color || ''}" ${variant.code === defaultVariant.code ? 'checked' : ''}>
-        <label class="form-check-label" for="variant-${variant.id}">${opts}${color}</label>
-      </div>`
+    this.variantFormTarget.innerHTML = variants.map(variant => {
+    const label = variant.options.length > 0
+        ? variant.options.map(o => `${o.name}: ${o.value}`).join(', ')
+        : variant.code
+    return `<div class="form-check mb-2">
+        <input class="form-check-input" type="radio" name="variant" id="variant-${variant.id}" value="${variant.code}"
+               data-model="${variant.model || ''}"
+               ${variant.code === defaultVariant.code ? 'checked' : ''}>
+        <label class="form-check-label" for="variant-${variant.id}">${label}</label>
+    </div>`
     }).join('')
-    confirmBtn.onclick = () => {
-      const chosen = form.querySelector('input[name="variant"]:checked')
-      if (!chosen) return
-      const code = chosen.value
-      const color = chosen.dataset.color || null
-      const entry = this.cartModelMap.get(productId)
-      if (entry) {
-        entry.variantCode = code
-        entry.color = color
-        if (color && entry.model) this.applyColorToModel(entry.model, color)
-        this.cartModelMap.set(productId, entry)
-        this.saveCartToStorage()
-      }
-      modal.hide()
-    }
     modal.show()
   }
 
-  markTintableMaterials (model) {
-    model.traverse(obj => {
-      if (!obj.isMesh) return
-      for (const mat of Array.isArray(obj.material) ? obj.material : [obj.material]) {
-        if (!mat) continue
-        const textured = mat.map || mat.emissiveMap || mat.roughnessMap || mat.metalnessMap || mat.normalMap || mat.specularMap || mat.alphaMap || mat.lightMap || mat.pbrMetallicRoughness?.baseColorTexture
-        if (!textured) mat.userData.tintable = true
+  confirmVariant (e) {
+    const productId = this.activeProductIdForModal
+    if (!productId) return
+    const chosen = this.variantFormTarget.querySelector('input[name="variant"]:checked')
+    if (!chosen) return
+    const code = chosen.value
+    const newModelPath = chosen.dataset.model || null
+    const currentEntry = this.cartModelMap.get(productId)
+    if (currentEntry) {
+      const oldModelPath = currentEntry.modelPath
+      currentEntry.variantCode = code
+      if (newModelPath && newModelPath !== oldModelPath) {
+        const oldModel = currentEntry.model
+        const oldPos = oldModel.position.clone()
+        this.loadModel(newModelPath, productId, (newModel) => {
+          this.removeModelCompletely(oldModel)
+          this.normalizeModel(newModel, 1)
+          newModel.position.copy(oldPos)
+          newModel.userData.productId = productId
+          newModel.userData.fallSpeed = 0
+          this.cartScene.add(newModel)
+          currentEntry.model = newModel
+          currentEntry.modelPath = newModelPath
+          this.cartModelMap.set(productId, currentEntry)
+          this.saveCartToStorage()
+          if (this.outlineMesh && this.outlineMesh.userData.productId === productId) {
+            this.highlightModel(newModel)
+          }
+        })
+      } else {
+        currentEntry.modelPath = newModelPath
+        this.cartModelMap.set(productId, currentEntry)
+        this.saveCartToStorage()
       }
-    })
+    }
+    const modal = bootstrap.Modal.getInstance(this.variantModalTarget)
+    if (modal) modal.hide()
+    setTimeout(() => {
+      document.body.classList.remove('modal-open')
+      const backdrop = document.querySelector('.modal-backdrop')
+      if (backdrop) backdrop.remove()
+    }, 500)
   }
-  applyColorToModel(model, colorHex) {
-    if (!colorHex) return
-
-    model.traverse(obj => {
-      if (!obj.isMesh) return
-
-      const materials = Array.isArray(obj.material) ? obj.material : [obj.material]
-
-      materials.forEach(mat => {
-        if (!mat || !mat.color) return
-
-        mat.color.set(colorHex)
-        mat.needsUpdate = true
-      })
-    })
-  }
-
 
   handleAddClick (e) {
     const btn = e.currentTarget
     const a = btn.closest('li')?.querySelector('a')
     if (!a) return
-    const { model: modelPath, productId, productName, variantId: variantCode, color, variants: variantsRaw } = a.dataset
+    const { model: modelPath, productId, productName, variantId: variantCode, variants: variantsRaw } = a.dataset
     if (!modelPath || this.cartModelMap.has(productId) || this.loadingModelIds.has(productId)) return
     this.loadingModelIds.add(productId)
-    this.cartModelMap.set(productId, { model: null, variantCode, productName, modelPath, color, variantsRaw })
+    this.cartModelMap.set(productId, { model: null, variantCode, productName, modelPath, variantsRaw })
     this.loadModel(modelPath, productId, model => {
       this.loadingModelIds.delete(productId)
-      this.markTintableMaterials(model)
       this.normalizeModel(model, 1)
-      this.applyColorToModel(model, color)
       model.position.set(this.placedX, 5, 0)
       model.userData.fallSpeed = 0.03
       model.userData.productId = productId
@@ -277,7 +273,6 @@ export default class extends Controller {
       variantCode: v.variantCode,
       productName: v.productName,
       modelPath: v.modelPath,
-      color: v.color || null,
       variantsRaw: v.variantsRaw || null
     }))
     localStorage.setItem('cart', JSON.stringify(data))
@@ -285,15 +280,13 @@ export default class extends Controller {
 
   loadCartFromStorage () {
     const saved = JSON.parse(localStorage.getItem('cart') || '[]')
-    saved.forEach(({ productId, variantCode, productName, modelPath, color, variantsRaw }) => {
+    saved.forEach(({ productId, variantCode, productName, modelPath, variantsRaw }) => {
       if (!modelPath || this.cartModelMap.has(productId)) return
       this.loadingModelIds.add(productId)
-      this.cartModelMap.set(productId, { model: null, variantCode, productName, modelPath, color, variantsRaw })
+      this.cartModelMap.set(productId, { model: null, variantCode, productName, modelPath, variantsRaw })
       this.loadModel(modelPath, productId, model => {
         this.loadingModelIds.delete(productId)
-        this.markTintableMaterials(model)
         this.normalizeModel(model, 1)
-        if (color) this.applyColorToModel(model, color)
         model.position.set(this.placedX, 5, 0)
         model.userData.fallSpeed = 0.03
         model.userData.productId = productId

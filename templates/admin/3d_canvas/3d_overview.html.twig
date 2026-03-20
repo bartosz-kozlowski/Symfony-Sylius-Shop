@@ -113,11 +113,22 @@
                                     ? image.path|imagine_filter('sylius_shop_product_small_thumbnail')
                                     : asset('build/shop/images/200x200.png') %}
 
-                                <li class="list-group-item p-2 border-0 hover-shadow rounded-0">
+                                <li class="list-group-item p-2 border-0 hover-shadow rounded-0 product-item">
+                                    {% set variantsData = [] %}
+                                    {% for variant in product.variants %}
+                                        {% set variantsData = variantsData|merge([{
+                                            'id': variant.id,
+                                            'code': variant.code,
+                                            'model': variant.model3dPath ? asset(variant.model3dPath) : '',
+                                            'name': variant.name ?: variant.code,
+                                            'options': variant.optionValues|map(ov => ov.value)|join(', ')
+                                        }]) %}
+                                    {% endfor %}
                                     <a href="#"
                                        class="d-flex align-items-center text-reset text-decoration-none gap-2"
-                                       data-model="{{ asset(product.model3dPath) ~ '?v=' ~ random(100000) }}"
-                                       data-code="{{ product.code }}">
+                                       data-model="{{ product.model3dPath ? asset(product.model3dPath) : '' }}"
+                                       data-code="{{ product.code }}"
+                                       data-variants="{{ variantsData|json_encode|e('html_attr') }}">
                                         <img src="{{ path }}" width="60" height="60" class="rounded border" alt="">
                                         <div>
                                             <div class="fw-semibold small">{{ product.translation.name }}</div>
@@ -138,36 +149,132 @@
                     </aside>
 
                     <!-- Prawa kolumna: Model 3D -->
-                    <main class="col-12 col-md-9 d-flex justify-content-center align-items-center bg-light position-relative"
+                    <main class="col-12 col-md-9 d-flex flex-column bg-light position-relative"
                           style="min-height:70vh;">
-                        <model-viewer id="viewer"
-                                      style="width:75%; height:75%;"
-                                      alt="Podgląd 3D"
-                                      ar
-                                      environment-image="neutral"
-                                      auto-rotate
-                                      camera-controls>
-                        </model-viewer>
+                        <div class="flex-grow-1 d-flex justify-content-center align-items-center position-relative">
+                            <model-viewer id="viewer"
+                                          style="width:90%; height:90%;"
+                                          alt="Podgląd 3D"
+                                          ar
+                                          environment-image="neutral"
+                                          auto-rotate
+                                          camera-controls>
+                            </model-viewer>
 
-                        <div id="placeholder" class="position-absolute text-muted fs-4" style="top:50%; left:50%; transform:translate(-50%,-50%)">
-                            ← Wybierz produkt po lewej
+                            <div id="placeholder" class="position-absolute text-muted fs-4" style="top:50%; left:50%; transform:translate(-50%,-50%)">
+                                ← Wybierz produkt po lewej
+                            </div>
+
+                            <!-- Przycisk eksportu w prawym górnym rogu -->
+                            <div class="position-absolute top-0 end-0 m-3">
+                                <button id="exportBtn" onclick="exportGLB()" class="btn btn-white shadow-sm d-none">
+                                    <i class="bi bi-download me-1"></i> Eksportuj GLB
+                                </button>
+                            </div>
                         </div>
 
-                        <div class="position-absolute bottom-0 end-0 m-3 d-flex gap-2">
-                            <button id="saveBtn" class="btn btn-outline-primary shadow-sm d-none">
-                                <i class="bi bi-save me-1"></i> Zapisz zmiany
-                            </button>
-                            <button id="exportBtn" onclick="exportGLB()" class="btn btn-outline-secondary shadow-sm d-none">
-                                <i class="bi bi-download me-1"></i> Eksportuj 3D
-                            </button>
+                        <!-- Panel wariantów -->
+                        <div id="variantPanel" class="bg-white border-top p-3 d-none">
+                            <h5 class="mb-3 text-muted fw-bold">Warianty produktu:</h5>
+                            <div id="variantList" class="d-flex flex-wrap gap-2">
+                                <!-- Tu wskoczą warianty przez JS -->
+                            </div>
                         </div>
-
-                        <input type="color" id="colorPicker"
-                               class="position-absolute top-0 end-0 m-3 form-control form-control-color d-none"
-                               value="#ff0000" title="Wybierz kolor" />
                     </main>
                 </div>
             </div>
         </div>
     </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const viewer = document.getElementById('viewer');
+            const exportBtn = document.getElementById("exportBtn");
+            const placeholder = document.getElementById("placeholder");
+            const variantPanel = document.getElementById("variantPanel");
+            const variantList = document.getElementById("variantList");
+            const productLinks = document.querySelectorAll('#productList a');
+
+            window.exportGLB = async function() {
+                if (!viewer || !viewer.src) return;
+                try {
+                    const glTF = await viewer.exportScene();
+                    const file = new File([glTF], "model_export.glb", { type: "model/gltf-binary" });
+                    const link = document.createElement("a");
+                    link.download = file.name;
+                    link.href = URL.createObjectURL(file);
+                    link.click();
+                } catch (e) {
+                    console.error("Błąd eksportu:", e);
+                    alert("Nie udało się wyeksportować modelu.");
+                }
+            };
+
+            productLinks.forEach(link => {
+                link.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    
+                    productLinks.forEach(a => a.closest('.product-item').classList.remove('active', 'bg-primary-subtle'));
+                    link.closest('.product-item').classList.add('active', 'bg-primary-subtle');
+
+                    const mainModelUrl = link.getAttribute('data-model');
+                    const variants = JSON.parse(link.getAttribute('data-variants') || '[]');
+
+                    viewer.removeAttribute('src');
+                    placeholder.style.display = 'none';
+                    exportBtn.classList.add('d-none');
+
+                    const initialModel = mainModelUrl || (variants.length > 0 ? variants[0].model : '');
+                    if (initialModel) {
+                        viewer.setAttribute('src', initialModel);
+                        exportBtn.classList.remove('d-none');
+                    }
+
+                    variantList.innerHTML = '';
+                    if (variants.length > 0) {
+                        variantPanel.classList.remove('d-none');
+                        variants.forEach(v => {
+                            const btn = document.createElement('button');
+                            btn.type = 'button';
+                            btn.className = 'btn btn-sm btn-outline-secondary d-flex flex-column align-items-start p-2';
+                            btn.style.minWidth = '140px';
+                            
+                            const label = v.options || v.code;
+                            btn.innerHTML = `
+                                <span class="fw-bold">${label}</span>
+                                <span class="small text-muted">${v.code}</span>
+                                ${v.model ? '<span class="badge bg-success mt-1">Model 3D</span>' : '<span class="badge bg-light text-dark mt-1">Brak modelu</span>'}
+                            `;
+
+                            btn.addEventListener('click', () => {
+                                variantList.querySelectorAll('button').forEach(b => {
+                                    b.classList.remove('btn-secondary');
+                                    b.classList.add('btn-outline-secondary');
+                                });
+                                btn.classList.remove('btn-outline-secondary');
+                                btn.classList.add('btn-secondary');
+
+                                const modelToLoad = v.model || mainModelUrl;
+                                if (modelToLoad) {
+                                    viewer.setAttribute('src', modelToLoad);
+                                    exportBtn.classList.remove('d-none');
+                                } else {
+                                    viewer.removeAttribute('src');
+                                    exportBtn.classList.add('d-none');
+                                }
+                            });
+                            variantList.appendChild(btn);
+                        });
+                        
+                        if (variantList.firstChild) {
+                            variantList.firstChild.classList.remove('btn-outline-secondary');
+                            variantList.firstChild.classList.add('btn-secondary');
+                        }
+                    } else {
+                        variantPanel.classList.add('d-none');
+                    }
+                });
+            });
+        });
+    </script>
 {% endblock %}

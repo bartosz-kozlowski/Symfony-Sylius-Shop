@@ -16,13 +16,21 @@ class ClickTrackerController
     {
         $data = json_decode($request->getContent(), true);
 
-        $click = new Click();
-        $click->setX($data['x']);
-        $click->setY($data['y']);
-        $click->setPath($data['path']);
-        $click->setTimestamp(new \DateTime());
-        $click->setElement($data['element']);
+        // walidacja
+        if (empty($data['path']) || empty($data['element'])) {
+            return new JsonResponse(['status' => 'error'], 400);
+        }
 
+        // tylko strony produktów
+        if (!str_contains($data['path'], '/products/')) {
+            return new JsonResponse(['status' => 'ignored']);
+        }
+
+        $click = new Click();
+        $click->setPath($data['path']);
+        $click->setElement($data['element']);
+        $click->setTimestamp(new \DateTime());
+        
         $em->persist($click);
         $em->flush();
 

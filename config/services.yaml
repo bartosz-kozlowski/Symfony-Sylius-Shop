@@ -43,6 +43,8 @@ services:
         tags:
             - { name: form.type_extension }
     App\Form\Extension\ProductVariantTypeExtension:
+        arguments:
+            $projectDir: '%kernel.project_dir%'
         tags:
             - { name: form.type_extension }
     App\EventListener\AdminMenuSubscriber:

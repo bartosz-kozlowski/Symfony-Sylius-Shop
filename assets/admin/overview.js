@@ -1,21 +1,13 @@
 if (document.getElementById('viewer')) {
   const viewer = document.getElementById('viewer');
-  const picker = document.getElementById('colorPicker');
   const exportBtn = document.getElementById("exportBtn");
   const saveBtn = document.getElementById("saveBtn");
   const placeholder = document.getElementById("placeholder");
+  const variantPanel = document.getElementById("variantPanel");
+  const variantList = document.getElementById("variantList");
   const productLinks = document.querySelectorAll('#productList a');
 
-  function hexToRGBA(hex) {
-    return [
-      parseInt(hex.slice(1, 3), 16) / 255,
-      parseInt(hex.slice(3, 5), 16) / 255,
-      parseInt(hex.slice(5, 7), 16) / 255,
-      1
-    ];
-  }
-
-// Funkcja do eksportu modelu
+  // Funkcja do eksportu modelu
   async function exportGLB() {
     const glTF = await viewer.exportScene();
     const file = new File([glTF], "export.glb");
@@ -24,80 +16,72 @@ if (document.getElementById('viewer')) {
     link.href = URL.createObjectURL(file);
     link.click();
   }
-
   window.exportGLB = exportGLB;
 
-// Obsługa wyboru produktu
+  // Obsługa wyboru produktu
   productLinks.forEach(link => {
-    link.addEventListener('click', async (e) => {
+    link.addEventListener('click', (e) => {
       e.preventDefault();
-      productLinks.forEach(a => a.classList.remove('active'));
-      link.classList.add('active');
+      
+      // UI: Aktywny produkt
+      productLinks.forEach(a => a.closest('.product-item').classList.remove('active', 'bg-primary-subtle'));
+      link.closest('.product-item').classList.add('active', 'bg-primary-subtle');
 
-      const modelUrl = link.getAttribute('data-model');
+      const mainModelUrl = link.getAttribute('data-model');
       const code = link.getAttribute('data-code');
-      if (!modelUrl || !code) return;
+      const variants = JSON.parse(link.getAttribute('data-variants') || '[]');
 
+      // Reset Viewera
       viewer.removeAttribute('src');
+      placeholder.style.display = 'none';
       exportBtn.classList.add('d-none');
-      saveBtn.classList.add('d-none');
 
-      viewer.setAttribute('src', modelUrl + '?t=' + Date.now());
-
-      viewer.addEventListener('load', () => {
-        const material = viewer.model?.materials?.[0];
-        if (material?.pbrMetallicRoughness) {
-          const currentColor = material.pbrMetallicRoughness.baseColorFactor;
-          if (currentColor) {
-            picker.value = "#" + [0, 1, 2].map(i =>
-              Math.round(currentColor[i] * 255).toString(16).padStart(2, '0')
-            ).join('');
-          }
-
-          picker.oninput = () => {
-            const rgba = hexToRGBA(picker.value);
-            material.pbrMetallicRoughness.setBaseColorFactor(rgba);
-          };
-        }
-
-        placeholder.style.display = 'none';
-        picker.classList.remove('d-none');
+      // Załaduj główny model produktu (lub fallback)
+      const initialModel = mainModelUrl || (variants.length > 0 ? variants[0].model : '');
+      if (initialModel) {
+        viewer.setAttribute('src', initialModel + '?t=' + Date.now());
         exportBtn.classList.remove('d-none');
-        saveBtn.classList.remove('d-none');
-      }, {once: true});
+      }
+
+      // Renderuj listę wariantów
+      variantList.innerHTML = '';
+      if (variants.length > 0) {
+        variantPanel.classList.remove('d-none');
+        variants.forEach(v => {
+          const btn = document.createElement('button');
+          btn.className = 'btn btn-sm btn-outline-secondary d-flex flex-column align-items-start p-2';
+          btn.style.minWidth = '120px';
+          
+          const label = v.options || v.code;
+          btn.innerHTML = `
+            <span class="fw-bold">${label}</span>
+            <span class="small text-muted">${v.code}</span>
+            ${v.model ? '<span class="badge bg-success mt-1">Model 3D</span>' : '<span class="badge bg-light text-dark mt-1">Brak modelu</span>'}
+          `;
+
+          btn.onclick = () => {
+            // UI: Aktywny wariant
+            variantList.querySelectorAll('button').forEach(b => b.classList.replace('btn-secondary', 'btn-outline-secondary'));
+            btn.classList.replace('btn-outline-secondary', 'btn-secondary');
+
+            // Logika: model wariantu lub produktowy
+            const modelToLoad = v.model || mainModelUrl;
+            if (modelToLoad) {
+              viewer.setAttribute('src', modelToLoad + '?t=' + Date.now());
+              exportBtn.classList.remove('d-none');
+            } else {
+              viewer.removeAttribute('src');
+              exportBtn.classList.add('d-none');
+            }
+          };
+          variantList.appendChild(btn);
+        });
+        
+        // Aktywuj pierwszy wariant wizualnie jeśli to on się załadował
+        if (variantList.firstChild) variantList.firstChild.click();
+      } else {
+        variantPanel.classList.add('d-none');
+      }
     });
-  });
-
-// Zapis modelu z kolorem
-  saveBtn.addEventListener('click', async () => {
-    const activeLink = document.querySelector('#productList a.active');
-    if (!activeLink) {
-      alert("Nie wybrano produktu!");
-      return;
-    }
-
-    const code = activeLink.getAttribute('data-code');
-    const modelUrl = activeLink.getAttribute('data-model');
-    console.log(modelUrl);
-
-    try {
-      const glbBlob = await viewer.exportScene();
-      const formData = new FormData();
-      formData.append('model', new File([glbBlob], `${code}.glb`, {type: 'model/gltf-binary'}));
-
-      const resUpload = await fetch(`/admin/3d-canvas/upload-model/${code}`, {
-        method: 'POST',
-        body: formData
-      });
-
-      if (!resUpload.ok) throw new Error("Błąd przesyłania modelu");
-
-      viewer.setAttribute('src', modelUrl + '?t=' + Date.now());
-
-      alert("Zapisano i zaktualizowano model 3D.");
-    } catch (err) {
-      console.error(err);
-      alert("Wystąpił błąd podczas zapisu.");
-    }
   });
 }

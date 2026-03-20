@@ -29,17 +29,6 @@ class Product extends BaseProduct implements ProductInterface
         $this->model3dPath = $model3dPath;
     }
 
-    #[ORM\Column(type: 'float', nullable: true)]
-    private ?float $weight = null;
-
-    public function setWeight(?float $weight): void{
-        $this->weight=$weight;
-    }
-
-    public function getWeight(): ?float{
-        return $this->weight;
-    }
-
     private $threeDModel;
 
     public function getThreeDModel()
@@ -51,33 +40,6 @@ class Product extends BaseProduct implements ProductInterface
     {
         $this->threeDModel = $threeDModel;
     }
-
-    #[ORM\Column(type: 'integer', nullable: true)]
-    private ?int $model3dPosition = null;
-
-    public function getModel3dPosition(): ?int
-    {
-        return $this->model3dPosition;
-    }
-
-    public function setModel3dPosition(?int $position): void
-    {
-        $this->model3dPosition = $position;
-    }
-
-    #[ORM\Column(type: 'string', length: 7, nullable: true)]
-    private ?string $modelColor = null;
-
-    public function getModelColor(): ?string
-    {
-        return $this->modelColor;
-    }
-
-    public function setModelColor(?string $modelColor): void
-    {
-        $this->modelColor = $modelColor;
-    }
-
 
     protected function createTranslation(): ProductTranslationInterface
     {
